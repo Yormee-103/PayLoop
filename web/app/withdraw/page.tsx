@@ -5,7 +5,12 @@ import { useWallet } from "@/components/WalletProvider";
 import { ConnectPrompt } from "@/components/ConnectPrompt";
 import { Alert, Spinner } from "@/components/ui";
 import { getTokenBalance } from "@/lib/contract";
-import { formatAmount, formatNaira, fromBaseUnits } from "@/lib/format";
+import {
+  formatAmount,
+  formatNaira,
+  fromBaseUnits,
+  parseAmount,
+} from "@/lib/format";
 import { bankByCode } from "@/lib/banks";
 import { BankSelect } from "@/components/BankSelect";
 import { config, NGN_PER_USDC } from "@/lib/config";
@@ -39,12 +44,13 @@ export default function WithdrawPage() {
   function submit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
-    const n = Number(amount);
-    if (!Number.isFinite(n) || n <= 0) {
-      setError("Enter an amount greater than zero.");
+    // Same guard as Create: a plain decimal amount only, at least one base unit (issue #6).
+    const parsed = parseAmount(amount);
+    if (!parsed.ok) {
+      setError(parsed.error);
       return;
     }
-    if (balance !== null && n > Number(fromBaseUnits(balance))) {
+    if (balance !== null && parsed.value > balance) {
       setError("Amount exceeds your available balance.");
       return;
     }
@@ -128,7 +134,9 @@ export default function WithdrawPage() {
                 type="button"
                 className="mb-1 text-xs font-medium text-brand-400 hover:text-brand-300 disabled:text-slate-600"
                 disabled={balance === null || stage === "processing"}
-                onClick={() => balance !== null && setAmount(fromBaseUnits(balance))}
+                onClick={() =>
+                  balance !== null && setAmount(fromBaseUnits(balance))
+                }
               >
                 Max
               </button>

@@ -13,7 +13,7 @@ import {
   dueDateToUnix,
   todayDateInputValue,
 } from "@/lib/invoice-helpers";
-import { toBaseUnits } from "@/lib/format";
+import { parseAmount, toBaseUnits } from "@/lib/format";
 import { dueDateError, todayDateInputValue } from "@/lib/invoice-helpers";
 import { config, getTokenConfig, isConfigured, tokens } from "@/lib/config";
 import { useTokenMeta } from "@/lib/use-token-meta";
@@ -154,9 +154,11 @@ export default function CreatePage() {
     if (client === address) {
       return "The client can't be your own address.";
     }
-    const n = Number(amount);
-    if (!Number.isFinite(n) || n <= 0) {
-      return "Enter an amount greater than zero.";
+    // Issue #6: Number(x) > 0 accepts "1e3", "0x10", "Infinity" and "1_000", which then throw or
+    // truncate in toBaseUnits. parseAmount rejects anything that is not a plain decimal amount.
+    const parsed = parseAmount(amount, token.decimals);
+    if (!parsed.ok) {
+      return parsed.error;
     }
     if (!description.trim()) {
       return "Add a short description of the work.";
@@ -206,24 +208,24 @@ export default function CreatePage() {
     setError(null);
   }
 
-  const previewInvoice = useMemo(
-    () =>
-      client && description && Number(amount) > 0
-        ? {
-            id: "—",
-            freelancer: address ?? "",
-            client,
-            token: tokenId,
-            amount: toBaseUnits(amount, token.decimals),
-            description: description.trim(),
-            dueDate: dueDateToUnix(dueDate),
-            status: "Pending" as const,
-            createdAt: 0n,
-            paidAt: 0n,
-          }
-        : null,
-    [client, amount, description, dueDate, address, tokenId, token.decimals],
-  );
+  const previewInvoice = useMemo(() => {
+    // The preview runs during render, so it must never throw: an invalid amount simply means
+    // there is nothing to preview yet (issue #6: "1e3" used to reach BigInt here and crash).
+    const parsed = parseAmount(amount, token.decimals);
+    if (!(client && description && parsed.ok)) return null;
+    return {
+      id: "—",
+      freelancer: address ?? "",
+      client,
+      token: tokenId,
+      amount: parsed.value,
+      description: description.trim(),
+      dueDate: dueDateToUnix(dueDate),
+      status: "Pending" as const,
+      createdAt: 0n,
+      paidAt: 0n,
+    };
+  }, [client, amount, description, dueDate, address, tokenId, token.decimals]);
 
   function openPreview() {
     const v = validate();
@@ -254,10 +256,16 @@ export default function CreatePage() {
     setError(null);
     try {
       const dueUnix = dueDateToUnix(dueDate);
+      const parsed = parseAmount(amount, token.decimals);
+      if (!parsed.ok) {
+        setError(parsed.error);
+        setSubmitting(false);
+        return;
+      }
       const res = await createInvoice({
         freelancer: address,
         client,
-        amount: toBaseUnits(amount, token.decimals),
+        amount: parsed.value,
         description: description.trim(),
         dueDate: dueUnix,
         token: tokenId,
@@ -625,7 +633,9 @@ export default function CreatePage() {
             <button
               type="submit"
               disabled={submitting || wrongNetwork}
-              title={wrongNetwork ? "Switch Freighter to Testnet first" : undefined}
+              title={
+                wrongNetwork ? "Switch Freighter to Testnet first" : undefined
+              }
               className="btn-primary flex-1"
             >
               {submitting ? (

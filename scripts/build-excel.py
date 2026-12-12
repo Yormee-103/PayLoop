@@ -20,6 +20,8 @@ import os
 import zipfile
 from xml.sax.saxutils import escape
 
+import utils.transport
+import utils.session
 XML_DECL = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n'
 
 

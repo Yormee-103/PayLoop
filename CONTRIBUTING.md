@@ -170,3 +170,10 @@ Good first issues are labeled `good first issue`. Another low-risk entry point
 is improving docs or tests for the contract
 (`contracts/invoice/README.md` documents the lifecycle, auth matrix and error
 codes).
+
+## Accessibility
+
+Automated axe checks run in `npm test`. For the connect, create and pay flows,
+also follow the manual NVDA/VoiceOver script in
+[`docs/ACCESSIBILITY.md`](docs/ACCESSIBILITY.md) before opening a PR that
+changes navigation, forms, or wallet connection.

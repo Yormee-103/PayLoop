@@ -186,6 +186,29 @@ html.light .shadow-black\/20 {
     0 8px 10px -6px rgb(203 213 225 / 0.5);
 }
 
+/* Windows High Contrast / forced-colors mode replaces author colours with the
+   OS palette, so status must remain distinguishable by borders and text rather
+   than by background colour alone (issue #282). */
+@media (forced-colors: active) {
+  .badge {
+    border: 1px solid CanvasText;
+    color: CanvasText;
+  }
+  .badge-dot {
+    display: none;
+  }
+  .btn,
+  .btn-ghost,
+  .input,
+  .card {
+    border-color: CanvasText;
+  }
+  :focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+}
+
 /* Print: only the .print-area is visible, rendered as a plain white invoice. */
 @media print {
   body {

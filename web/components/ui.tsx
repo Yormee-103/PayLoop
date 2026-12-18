@@ -7,13 +7,21 @@ export function StatusBadge({ status }: { status: InvoiceStatus }) {
   if (status === "Paid") {
     return (
       <span className="badge bg-emerald-500/15 text-emerald-300">
-        <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" /> Paid
+        <span
+          className="badge-dot h-1.5 w-1.5 rounded-full bg-emerald-400"
+          aria-hidden
+        />{" "}
+        Paid
       </span>
     );
   }
   return (
     <span className="badge bg-amber-500/15 text-amber-300">
-      <span className="h-1.5 w-1.5 rounded-full bg-amber-400" /> Pending
+      <span
+        className="badge-dot h-1.5 w-1.5 rounded-full bg-amber-400"
+        aria-hidden
+      />{" "}
+      Pending
     </span>
   );
 }

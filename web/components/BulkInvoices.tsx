@@ -59,10 +59,13 @@ export function BulkInvoices({
   address,
   disabled,
   onRunningChange,
+  onTransaction,
 }: {
   address: string;
   disabled: boolean;
   onRunningChange: (running: boolean) => void;
+  /** Called with each submitted transaction, for the recent list (#260). */
+  onTransaction?: (hash: string, invoiceId: string | null) => void;
 }) {
   const storageKey = `payloop.bulk.${config.network}.${config.contractId}.${config.tokenId}.${address}`;
   const [rows, setRows] = useState<QueueRow[]>([]);
@@ -183,11 +186,13 @@ export function BulkInvoices({
               invoiceId: result.id,
               hash: result.hash,
             };
+            onTransaction?.(result.hash, result.id);
           } catch (cause) {
             const view = describeError(cause, {
               contractId: config.contractId,
             });
             if (view.unconfirmed) {
+              if (view.txHash) onTransaction?.(view.txHash, null);
               outcome = {
                 status: "unconfirmed",
                 message:

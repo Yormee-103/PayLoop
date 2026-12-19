@@ -26,6 +26,20 @@ import { buildCreateInvoiceUrl } from "@/lib/invoice-helpers";
 import { loadSavedClients } from "@/lib/clients";
 import { groupInvoicesByClient } from "@/lib/stats";
 import { useVirtualScroll } from "@/lib/use-virtual-scroll";
+import {
+  buildReminderMessages,
+  buildSelectedCsv,
+  selectAllState,
+  selectedVisible,
+  toggleSelectAll,
+  toggleSelected,
+} from "@/lib/history-selection";
+
+// Token symbol/decimals for reminder and CSV text.
+function tokenFor(tokenId: string) {
+  const token = getTokenConfig(tokenId);
+  return { symbol: token.symbol, decimals: token.decimals };
+}
 
 // Filter values. "all" means "no filtering on this dimension".
 type StatusFilter = "all" | "Pending" | "Paid";
@@ -81,6 +95,17 @@ export default function HistoryPage() {
   // Invoice currently shown in the PDF preview dialog (null = closed).
   const [preview, setPreview] = useState<Invoice | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  // #261: ids of the invoices the user ticked. Actions only use the ones the
+  // current filters still show.
+  const [selection, setSelection] = useState<Set<string>>(() => new Set());
+  const [selectionNotice, setSelectionNotice] = useState<string | null>(null);
+  const selectAllRef = useRef<HTMLInputElement>(null);
+
+  // A different wallet has a different history; drop the old selection.
+  useEffect(() => {
+    setSelection(new Set());
+    setSelectionNotice(null);
+  }, [address]);
 
   // Initialise filters from the URL after mount (not in useState's initial
   // value) so server and first client render match and avoid a hydration
@@ -139,6 +164,63 @@ export default function HistoryPage() {
         .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
     );
   }, [mine, query, status, role, address]);
+
+  const visibleIds = useMemo(() => filtered.map((i) => i.id), [filtered]);
+  const selected = useMemo(
+    () => selectedVisible(filtered, selection),
+    [filtered, selection],
+  );
+  const allState = selectAllState(visibleIds, selection);
+
+  // A native checkbox can only show "partly selected" through the DOM property.
+  useEffect(() => {
+    if (selectAllRef.current) {
+      selectAllRef.current.indeterminate = allState === "some";
+    }
+  }, [allState]);
+
+  async function copyReminderMessages() {
+    if (!address) return;
+    const { text, included, skipped } = buildReminderMessages(
+      selected,
+      address,
+      tokenFor,
+      window.location.origin,
+    );
+    if (included === 0) {
+      setSelectionNotice(
+        "None of the selected invoices can be reminded: only unpaid invoices you issued get a reminder.",
+      );
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      setSelectionNotice(
+        `Copied ${included} reminder message${included === 1 ? "" : "s"}` +
+          (skipped > 0
+            ? ` (${skipped} skipped: paid, or not issued by you).`
+            : "."),
+      );
+    } catch {
+      setSelectionNotice("Couldn't copy to the clipboard. Try again.");
+    }
+  }
+
+  function downloadSelectedCsv() {
+    if (!address || selected.length === 0) return;
+    const blob = new Blob([buildSelectedCsv(selected, address, tokenFor)], {
+      type: "text/csv;charset=utf-8",
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `payloop-invoices-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+    setSelectionNotice(
+      `Downloaded ${selected.length} invoice${selected.length === 1 ? "" : "s"} as CSV.`,
+    );
+  }
 
   // Virtual scroll for large lists: only the rows near the viewport
   // (startIndex..endIndex, plus `overscan` extra rows each side) are rendered.
@@ -317,6 +399,67 @@ export default function HistoryPage() {
         onRetry={load}
       />
 
+      {/* #261: select-all for the filtered list, and actions on the selection */}
+      {!byClient && filtered.length > 0 && (
+        <div
+          role="region"
+          aria-label="Selected invoices"
+          className="flex flex-wrap items-center gap-3 rounded-lg border border-white/10 px-3 py-2 text-sm"
+        >
+          <label className="flex items-center gap-2">
+            <input
+              ref={selectAllRef}
+              type="checkbox"
+              checked={allState === "all"}
+              onChange={() =>
+                setSelection((current) => toggleSelectAll(visibleIds, current))
+              }
+              aria-label={`Select all ${visibleIds.length} shown invoices`}
+            />
+            <span>
+              {selected.length > 0
+                ? `${selected.length} selected`
+                : "Select all shown"}
+            </span>
+          </label>
+          {selected.length > 0 && (
+            <>
+              <button
+                type="button"
+                onClick={copyReminderMessages}
+                className="btn-ghost text-xs"
+              >
+                Copy reminder messages
+              </button>
+              <button
+                type="button"
+                onClick={downloadSelectedCsv}
+                className="btn-ghost text-xs"
+              >
+                Download selected as CSV
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelection(new Set());
+                  setSelectionNotice(null);
+                }}
+                className="btn-ghost text-xs"
+              >
+                Clear selection
+              </button>
+            </>
+          )}
+          <span
+            role="status"
+            aria-live="polite"
+            className="text-xs text-slate-400"
+          >
+            {selectionNotice}
+          </span>
+        </div>
+      )}
+
       {/* Body, in priority order:
           1. first load with nothing yet -> skeleton placeholders
           2. user has no invoices at all -> onboarding empty state
@@ -390,25 +533,36 @@ export default function HistoryPage() {
                 key={inv.id}
                 className="card flex flex-wrap items-center justify-between gap-3"
               >
-                {/* Left: id, badges, description, counterparty and dates */}
-                <div className="min-w-0 space-y-1">
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono text-xs text-slate-400">
-                      #{inv.id}
-                    </span>
-                    <StatusBadge status={inv.status} />
-                    {isOverdue(inv) && <OverdueBadge />}
+                {/* Left: selection, id, badges, description, counterparty and dates */}
+                <div className="flex min-w-0 items-start gap-3">
+                  <input
+                    type="checkbox"
+                    className="mt-1"
+                    checked={selection.has(inv.id)}
+                    onChange={() =>
+                      setSelection((current) => toggleSelected(current, inv.id))
+                    }
+                    aria-label={`Select invoice #${inv.id}`}
+                  />
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-xs text-slate-400">
+                        #{inv.id}
+                      </span>
+                      <StatusBadge status={inv.status} />
+                      {isOverdue(inv) && <OverdueBadge />}
+                    </div>
+                    <p className="truncate text-sm font-medium">
+                      {humanizeDescription(inv.description) || "—"}
+                    </p>
+                    <p className="text-xs text-slate-400">
+                      {isFreelancer ? "Client" : "Freelancer"}:{" "}
+                      <AddressChip address={counterparty} />
+                      {" · "}Created {formatDate(inv.createdAt)}
+                      {/* dueDate is a bigint; 0n means "no due date set" */}
+                      {inv.dueDate > 0n && ` · Due ${formatDate(inv.dueDate)}`}
+                    </p>
                   </div>
-                  <p className="truncate text-sm font-medium">
-                    {humanizeDescription(inv.description) || "—"}
-                  </p>
-                  <p className="text-xs text-slate-400">
-                    {isFreelancer ? "Client" : "Freelancer"}:{" "}
-                    <AddressChip address={counterparty} />
-                    {" · "}Created {formatDate(inv.createdAt)}
-                    {/* dueDate is a bigint; 0n means "no due date set" */}
-                    {inv.dueDate > 0n && ` · Due ${formatDate(inv.dueDate)}`}
-                  </p>
                 </div>
                 {/* Right: amount and per-invoice actions */}
                 <div className="flex items-center gap-2">

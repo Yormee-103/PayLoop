@@ -1,5 +1,4 @@
 import { NextResponse, type NextRequest } from "next/server";
-// @ts-expect-error - JS helper has no declaration; runtime import is valid.
 import { buildSecurityHeaders } from "./lib/security-headers.mjs";
 
 /** Generates a per-request CSP nonce and applies the full security header set. */

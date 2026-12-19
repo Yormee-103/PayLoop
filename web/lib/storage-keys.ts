@@ -44,6 +44,13 @@ export const STORAGE_KEY_REGISTRY: readonly StorageKeyEntry[] = [
     label: "Preferred block explorer",
   },
   {
+    id: "fiat-estimate",
+    key: "payloop.fiat-estimate",
+    scope: "local",
+    category: "Preferences",
+    label: "Show fiat estimates next to amounts",
+  },
+  {
     id: "clients",
     key: "payloop.clients",
     scope: "local",
@@ -77,6 +84,13 @@ export const STORAGE_KEY_REGISTRY: readonly StorageKeyEntry[] = [
     scope: "local",
     category: "Wallet",
     label: "Wallet connection and addresses",
+  },
+  {
+    id: "recent-transactions",
+    key: "payloop.recent-tx",
+    scope: "local",
+    category: "Wallet",
+    label: "Recent transactions (active wallet only)",
   },
   {
     id: "dashboard-cache",

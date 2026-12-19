@@ -245,14 +245,18 @@ export function computeSorobanAuthHash(
   entry: xdr.SorobanAuthorizationEntry,
   networkPassphrase: string
 ): Uint8Array {
-  const credentials = entry.credentials().address();
+  const entryCredentials = entry.credentials;
+  if (entryCredentials.type !== "sorobanCredentialsAddress") {
+    throw new Error("Only address-credential auth entries can be signed.");
+  }
+  const credentials = entryCredentials.address;
   const networkId = hash(Buffer.from(networkPassphrase, "utf8"));
   const preimage = xdr.HashIdPreimage.envelopeTypeSorobanAuthorization(
     new xdr.HashIdPreimageSorobanAuthorization({
       networkId,
-      nonce: credentials.nonce(),
-      signatureExpirationLedger: credentials.signatureExpirationLedger(),
-      invocation: entry.rootInvocation(),
+      nonce: credentials.nonce,
+      signatureExpirationLedger: credentials.signatureExpirationLedger,
+      invocation: entry.rootInvocation,
     })
   );
   return new Uint8Array(hash(preimage.toXDR()));
@@ -317,26 +321,25 @@ export async function prototypeSignFundInvoiceWithPasskey(params: {
     throw new Error(`Simulation failed: ${sim.error}`);
   }
 
-  const prepared = rpc.assembleTransaction(built, sim).build();
-  const op = prepared.operations[0] as unknown as {
-    auth?: xdr.SorobanAuthorizationEntry[];
-  };
-  const authEntries = op.auth ?? [];
-
+  // XDR values are immutable in stellar-sdk 17, so each matching entry is
+  // rebuilt with its signature and the signed list is assembled into the
+  // transaction in place of the simulated (unsigned) one.
+  const simulatedAuth = sim.result?.auth ?? [];
+  const signedAuth: xdr.SorobanAuthorizationEntry[] = [];
   let lastHashHex = "";
   let signedCount = 0;
 
-  for (const entry of authEntries) {
-    if (
-      entry.credentials().switch() !==
-      xdr.SorobanCredentialsType.sorobanCredentialsAddress()
-    ) {
+  for (const entry of simulatedAuth) {
+    const entryCredentials = entry.credentials;
+    if (entryCredentials.type !== "sorobanCredentialsAddress") {
+      signedAuth.push(entry);
       continue;
     }
 
-    const addrCreds = entry.credentials().address();
-    const entryAddress = Address.fromScAddress(addrCreds.address()).toString();
+    const addrCreds = entryCredentials.address;
+    const entryAddress = Address.fromScAddress(addrCreds.address).toString();
     if (entryAddress !== params.smartAccountAddress) {
+      signedAuth.push(entry);
       continue;
     }
 
@@ -344,9 +347,28 @@ export async function prototypeSignFundInvoiceWithPasskey(params: {
     lastHashHex = bytesToHex(authHash);
 
     const webauthnSig = await signer(params.credentialId, authHash);
-    addrCreds.signature(encodeWebAuthnSignatureScVal(webauthnSig));
+    signedAuth.push(
+      new xdr.SorobanAuthorizationEntry({
+        credentials: xdr.SorobanCredentials.sorobanCredentialsAddress(
+          new xdr.SorobanAddressCredentials({
+            address: addrCreds.address,
+            nonce: addrCreds.nonce,
+            signatureExpirationLedger: addrCreds.signatureExpirationLedger,
+            signature: encodeWebAuthnSignatureScVal(webauthnSig),
+          })
+        ),
+        rootInvocation: entry.rootInvocation,
+      })
+    );
     signedCount += 1;
   }
+
+  const prepared = rpc
+    .assembleTransaction(built, {
+      ...sim,
+      result: sim.result ? { ...sim.result, auth: signedAuth } : sim.result,
+    })
+    .build();
 
   return {
     signedTransactionXdr: prepared.toXDR(),

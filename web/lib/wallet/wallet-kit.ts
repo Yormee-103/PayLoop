@@ -70,13 +70,18 @@ function loadKit(): Promise<KitModule> {
           typeof window !== "undefined" ? window.location.origin : "https://payloop.app";
         modules.push(
           new walletConnect.WalletConnectModule({
-            url: origin,
             projectId: config.walletConnectProjectId,
-            method: walletConnect.WalletConnectAllowedMethods.SIGN,
-            description: "PayLoop — Freelancer invoicing on Stellar",
-            name: "PayLoop",
-            icons: [`${origin}/icon.svg`],
-            network,
+            metadata: {
+              name: "PayLoop",
+              description: "PayLoop — Freelancer invoicing on Stellar",
+              url: origin,
+              icons: [`${origin}/icon.svg`],
+            },
+            allowedChains: [
+              config.network === "PUBLIC"
+                ? walletConnect.WalletConnectTargetChain.PUBLIC
+                : walletConnect.WalletConnectTargetChain.TESTNET,
+            ],
           }),
         );
         ids["wallet-connect"] = walletConnect.WALLET_CONNECT_ID;

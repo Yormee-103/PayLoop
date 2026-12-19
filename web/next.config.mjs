@@ -1,4 +1,5 @@
-import { withSentryConfig } from "@sentry/nextjs";
+// Sentry 11 serves the build-time wrapper from its `/config` entry point.
+import { withSentryConfig } from "@sentry/nextjs/config";
 import { buildSecurityHeaders } from "./lib/security-headers.mjs";
 import bundleAnalyzer from "@next/bundle-analyzer";
 

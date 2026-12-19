@@ -8,6 +8,8 @@ import {
   registryCategories,
   type StoredDatum,
 } from "@/lib/storage-keys";
+import { FIAT_ESTIMATE_CURRENCY } from "@/lib/fiat-preference";
+import { useFiatPreference } from "@/lib/use-fiat-estimate";
 
 // Local-data controls: every key the app stores is listed by category so users
 // can review, export or erase it. Clearing reloads so the app recovers to its
@@ -15,6 +17,7 @@ import {
 export default function SettingsPage() {
   const [rows, setRows] = useState<StoredDatum[] | null>(null);
   const [cleared, setCleared] = useState<number | null>(null);
+  const [showFiat, setShowFiat] = useFiatPreference();
 
   function load() {
     setRows(
@@ -81,6 +84,29 @@ export default function SettingsPage() {
           Review, export or erase the data PayLoop stores in this browser.
         </p>
       </div>
+
+      <section className="card space-y-2" aria-labelledby="display-settings">
+        <h2 id="display-settings" className="text-lg font-bold">
+          Display
+        </h2>
+        <label className="flex items-start gap-3 text-sm">
+          <input
+            type="checkbox"
+            className="mt-1"
+            checked={showFiat}
+            onChange={(event) => setShowFiat(event.target.checked)}
+          />
+          <span>
+            Show an approximate {FIAT_ESTIMATE_CURRENCY} value next to token
+            amounts
+            <span className="block text-xs text-slate-400">
+              An estimate from a public exchange rate, labelled with the
+              rate&apos;s age. Hidden when no rate is available. Invoices are
+              always paid in the token itself.
+            </span>
+          </span>
+        </label>
+      </section>
 
       <div className="card flex flex-wrap items-center gap-3">
         <button onClick={load} className="btn-ghost text-sm">

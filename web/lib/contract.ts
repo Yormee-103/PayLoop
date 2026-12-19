@@ -38,6 +38,7 @@ import {
   type ScanCache,
 } from "./invoice-scan";
 import { createCallCache } from "./call-cache";
+import { checkTransactionStatus, type TransactionCheck } from "./tx-recovery";
 
 export type InvoiceStatus = "Pending" | "Paid";
 
@@ -367,6 +368,11 @@ async function invokeSigned(
   );
   // Known before submission, so even a lost response can point at the explorer.
   const hash = Buffer.from(signedTx.hash()).toString("hex");
+  // After this ledger time the transaction can never be included, which lets
+  // a timed-out submission be resolved later (#259).
+  const maxTime =
+    "timeBounds" in signedTx ? Number(signedTx.timeBounds?.maxTime ?? 0) : 0;
+  const validUntil = maxTime > 0 ? maxTime : undefined;
 
   // Stage 3: submit. From here on a thrown error does not mean the transaction
   // was not applied, so it is reported as "unconfirmed", never as "failed".
@@ -374,7 +380,7 @@ async function invokeSigned(
   try {
     sent = await srv.sendTransaction(signedTx);
   } catch (e) {
-    throw timeoutError(hash, e);
+    throw timeoutError(hash, e, validUntil);
   }
   if (sent.status === "ERROR") {
     throw submissionError(sent.errorResult, hash);
@@ -403,7 +409,7 @@ async function invokeSigned(
     !getResult ||
     getResult.status === rpc.Api.GetTransactionStatus.NOT_FOUND
   ) {
-    throw timeoutError(sent.hash, lastError);
+    throw timeoutError(sent.hash, lastError, validUntil);
   }
   if (getResult.status === rpc.Api.GetTransactionStatus.FAILED) {
     throw failedTransactionError(getResult.resultXdr, sent.hash);
@@ -413,6 +419,34 @@ async function invokeSigned(
     ? scValToNative(getResult.returnValue)
     : null;
   return { hash: sent.hash, returnValue };
+}
+
+/**
+ * Asks the network once about a transaction whose confirmation timed out
+ * (#259). On success the cached reads it affects are dropped, so the page
+ * shows the new state. Pass what the transaction touched: the invoice id for
+ * a payment, the freelancer for a create, and the payer's address.
+ */
+export async function checkTransaction(
+  hash: string,
+  context: {
+    validUntil?: number | null;
+    invoiceId?: string;
+    freelancer?: string;
+    payer?: string;
+  } = {},
+): Promise<TransactionCheck> {
+  const srv = server();
+  const result = await checkTransactionStatus(
+    hash,
+    (h) => srv.getTransaction(h),
+    { validUntil: context.validUntil },
+  );
+  if (result.status === "SUCCESS") {
+    invalidateInvoiceCaches(context.invoiceId, context.freelancer);
+    if (context.payer) invalidateTokenBalance(context.payer, config.tokenId);
+  }
+  return result;
 }
 
 export async function createInvoice(params: {

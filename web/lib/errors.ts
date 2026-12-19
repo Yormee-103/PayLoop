@@ -38,6 +38,7 @@ export type PayLoopErrorCode =
   // After submission.
   | "TIMEOUT"
   | "TX_FAILED"
+  | "TX_EXPIRED"
   | "UNKNOWN";
 
 // Codes from contracts/invoice/README.md ("Error codes"). Keep in step with the
@@ -91,12 +92,19 @@ export const ERROR_MESSAGES: Record<PayLoopErrorCode, string> = {
     "Your transaction was sent, but we haven't been able to confirm it yet. It may still go through. Check the explorer before trying again.",
   TX_FAILED:
     "The network processed the transaction but it didn't go through, so nothing was changed. Check the explorer for details.",
+  TX_EXPIRED:
+    "The transaction expired before it reached a ledger, so nothing was changed. You can try again.",
   UNKNOWN: "Something went wrong. Please try again.",
 };
 
 export type PayLoopErrorInit = {
   /** Hash of the transaction, when one was already submitted. */
   txHash?: string;
+  /**
+   * Unix seconds after which a submitted transaction can no longer be
+   * included in a ledger (its time bound). Set on TIMEOUT errors (#259).
+   */
+  validUntil?: number;
   /** The original error or value, kept for logging. Never shown to users. */
   cause?: unknown;
   /** Overrides the standard message for `code`. */
@@ -106,6 +114,7 @@ export type PayLoopErrorInit = {
 export class PayLoopError extends Error {
   code: PayLoopErrorCode;
   txHash: string | undefined;
+  validUntil: number | undefined;
   cause: unknown;
 
   constructor(code: PayLoopErrorCode, init: PayLoopErrorInit = {}) {
@@ -113,6 +122,7 @@ export class PayLoopError extends Error {
     this.name = "PayLoopError";
     this.code = code;
     this.txHash = init.txHash;
+    this.validUntil = init.validUntil;
     this.cause = init.cause;
   }
 }
@@ -305,8 +315,12 @@ export function failedTransactionError(
  * Error for a transaction that was sent but whose outcome we could not learn
  * in time. It must never say "failed": it may still be applied.
  */
-export function timeoutError(txHash: string, cause?: unknown): PayLoopError {
-  return new PayLoopError("TIMEOUT", { txHash, cause });
+export function timeoutError(
+  txHash: string,
+  cause?: unknown,
+  validUntil?: number,
+): PayLoopError {
+  return new PayLoopError("TIMEOUT", { txHash, cause, validUntil });
 }
 
 export type ErrorView = {
@@ -316,6 +330,8 @@ export type ErrorView = {
   txHash: string | null;
   /** The transaction may still land. Show as a notice, not as a failure. */
   unconfirmed: boolean;
+  /** Time bound of an unconfirmed transaction (unix seconds), if known. */
+  validUntil: number | null;
 };
 
 /** Everything a screen needs to show a caught value. */
@@ -329,5 +345,6 @@ export function describeError(
     message: err.message,
     txHash: err.txHash ?? null,
     unconfirmed: isOutcomeUnknown(err),
+    validUntil: err.validUntil ?? null,
   };
 }

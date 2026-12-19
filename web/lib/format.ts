@@ -80,3 +80,71 @@ export function formatDate(unixSeconds: bigint | number, locale?: string): strin
 export function humanizeDescription(desc?: string | null): string {
   return desc ?? "";
 }
+
+// ── Fiat estimates (#258) ────────────────────────────────────────────────────
+// A token amount can be shown with an approximate fiat value ("about ₦152,000")
+// from the shared exchange-rate provider (lib/exchange-rates.ts). It is always
+// labelled as an estimate with the rate's age, and nothing is shown when there
+// is no real rate: a static fallback has no fetch time, so it never qualifies.
+
+export type FiatRate = {
+  /** 1 token = `rate` units of `quote`. */
+  rate: number;
+  /** ISO 4217 code of the fiat currency, e.g. "NGN". */
+  quote: string;
+  /** Epoch ms when the rate was fetched; 0 for a static fallback. */
+  fetchedAt: number;
+};
+
+export type FiatEstimate = {
+  /** Formatted fiat amount, e.g. "₦152,340.00". */
+  amount: string;
+  /** Human rate age, e.g. "5 min ago". */
+  age: string;
+  /** Full visible label, e.g. "about ₦152,340.00". */
+  text: string;
+};
+
+const MINUTE_MS = 60_000;
+
+/** How old a rate is, in words; null when there is no fetch time. */
+export function formatRateAge(
+  fetchedAt: number,
+  now: number = Date.now(),
+): string | null {
+  if (!Number.isFinite(fetchedAt) || fetchedAt <= 0) return null;
+  const minutes = Math.floor(Math.max(0, now - fetchedAt) / MINUTE_MS);
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} h ago`;
+  return `${Math.floor(hours / 24)} d ago`;
+}
+
+/**
+ * Approximate fiat value of a token amount, or null when no usable rate is
+ * available (missing, non-positive, without a fetch time, or an unknown
+ * currency code).
+ */
+export function formatFiatEstimate(
+  amount: bigint,
+  decimals: number,
+  rate: FiatRate | null | undefined,
+  options: { now?: number; locale?: string } = {},
+): FiatEstimate | null {
+  if (!rate || !Number.isFinite(rate.rate) || rate.rate <= 0) return null;
+  const age = formatRateAge(rate.fetchedAt, options.now);
+  if (!age) return null;
+  const human = Number(fromBaseUnits(amount, decimals));
+  if (!Number.isFinite(human)) return null;
+  let formatted: string;
+  try {
+    formatted = new Intl.NumberFormat(options.locale ?? "en-NG", {
+      style: "currency",
+      currency: rate.quote,
+    }).format(human * rate.rate);
+  } catch {
+    return null;
+  }
+  return { amount: formatted, age, text: `about ${formatted}` };
+}

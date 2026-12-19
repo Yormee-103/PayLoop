@@ -7,9 +7,18 @@ import { useWallet } from "@/components/WalletProvider";
 import { ConnectPrompt } from "@/components/ConnectPrompt";
 import { Alert, Spinner, TxLink } from "@/components/ui";
 import { InvoicePreview } from "@/components/InvoiceDocument";
-import { createInvoice, getAllowedTokenIds } from "@/lib/contract";
+import {
+  checkTransaction,
+  createInvoice,
+  getAllowedTokenIds,
+} from "@/lib/contract";
+import { usePendingTransaction } from "@/lib/use-pending-transaction";
 import { TxErrorAlert } from "@/components/TxErrorAlert";
-import { describeError, type ErrorView } from "@/lib/errors";
+import {
+  describeError,
+  PayLoopError,
+  type ErrorView,
+} from "@/lib/errors";
 import { BulkInvoices } from "@/components/BulkInvoices";
 import { errorMessage } from "@/lib/async-resource";
 import {
@@ -52,7 +61,10 @@ type Result = { id: string; hash: string };
 const DRAFT_STORAGE_KEY = "payloop.create.draft";
 
 export default function CreatePage() {
-  const { address, wrongNetwork } = useWallet();
+  const { address, wrongNetwork, recordTransaction } = useWallet();
+  // #259: a create whose confirmation timed out. Until it is resolved the form
+  // cannot submit again, or the same invoice could be created twice.
+  const pendingTx = usePendingTransaction();
   const [client, setClient] = useState("");
   const [amount, setAmount] = useState("");
   const [description, setDescription] = useState("");
@@ -293,8 +305,48 @@ export default function CreatePage() {
     setPreview(true);
   }
 
+  // Shared by a normal submit and a re-check that finds the create confirmed.
+  function onCreated(res: Result) {
+    setResult(res);
+    recordTransaction("create", res.hash, res.id);
+    trackEvent("invoice_created");
+    if (saveClientAfterCreate) {
+      setSavedClients(
+        saveClient({ nickname: clientNickname, address: client }),
+      );
+    }
+    setClient("");
+    setAmount("");
+    setDescription("");
+    setDueDate("");
+    setSaveClientAfterCreate(false);
+    setClientNickname("");
+    removeSafeSessionStorageItem(DRAFT_STORAGE_KEY);
+  }
+
+  async function recheckPendingCreate() {
+    const check = await pendingTx.recheck((hash, validUntil) =>
+      checkTransaction(hash, { validUntil, freelancer: address ?? undefined }),
+    );
+    if (!check) return;
+    if (check.status === "SUCCESS") {
+      setTxError(null);
+      const id =
+        check.returnValue === null || check.returnValue === undefined
+          ? "0"
+          : String(check.returnValue);
+      onCreated({ id, hash: check.hash });
+    } else if (check.status === "FAILED") {
+      setTxError(describeError(check.error, { contractId: config.contractId }));
+    } else if (check.status === "EXPIRED") {
+      setTxError(
+        describeError(new PayLoopError("TX_EXPIRED", { txHash: check.hash })),
+      );
+    }
+  }
+
   async function onSubmit() {
-    if (bulkRunning) return;
+    if (bulkRunning || pendingTx.blocked) return;
     setPreview(false);
     const v = validate();
     if (v) {
@@ -318,22 +370,14 @@ export default function CreatePage() {
         dueDate: dueUnix,
         token: tokenId,
       });
-      setResult(res);
-      trackEvent("invoice_created");
-      if (saveClientAfterCreate) {
-        setSavedClients(
-          saveClient({ nickname: clientNickname, address: client }),
-        );
-      }
-      setClient("");
-      setAmount("");
-      setDescription("");
-      setDueDate("");
-      setSaveClientAfterCreate(false);
-      setClientNickname("");
-      removeSafeSessionStorageItem(DRAFT_STORAGE_KEY);
+      onCreated(res);
     } catch (e) {
-      setTxError(describeError(e, { contractId: config.contractId }));
+      const view = describeError(e, { contractId: config.contractId });
+      setTxError(view);
+      if (pendingTx.track(view) && view.txHash) {
+        // Keep the hash findable from the wallet menu while it is unresolved.
+        recordTransaction("create", view.txHash, null);
+      }
     } finally {
       setSubmitting(false);
     }
@@ -395,8 +439,11 @@ export default function CreatePage() {
         <BulkInvoices
           key={address}
           address={address}
-          disabled={wrongNetwork || submitting || preview}
+          disabled={wrongNetwork || submitting || preview || pendingTx.blocked}
           onRunningChange={setBulkRunning}
+          onTransaction={(hash, invoiceId) =>
+            recordTransaction("create", hash, invoiceId)
+          }
         />
       )}
 
@@ -419,7 +466,14 @@ export default function CreatePage() {
       )}
 
       {error && <Alert kind="error">{error}</Alert>}
-      {txError && <TxErrorAlert view={txError} />}
+      {txError && (
+        <TxErrorAlert
+          view={txError}
+          onRecheck={pendingTx.pending ? recheckPendingCreate : undefined}
+          checking={pendingTx.pending?.checking ?? false}
+          note={pendingTx.pending?.note ?? null}
+        />
+      )}
 
       {!address && (
         <ConnectPrompt message="Connect your wallet to create an invoice." />
@@ -776,16 +830,26 @@ export default function CreatePage() {
             <button
               type="button"
               onClick={openPreview}
-              disabled={!address || wrongNetwork}
+              disabled={!address || wrongNetwork || pendingTx.blocked}
               className="btn-ghost flex-1"
             >
               👀 Preview invoice
             </button>
             <button
               type="submit"
-              disabled={!address || submitting || wrongNetwork || bulkRunning}
+              disabled={
+                !address ||
+                submitting ||
+                wrongNetwork ||
+                bulkRunning ||
+                pendingTx.blocked
+              }
               title={
-                wrongNetwork ? "Switch Freighter to Testnet first" : undefined
+                wrongNetwork
+                  ? "Switch Freighter to Testnet first"
+                  : pendingTx.blocked
+                    ? "Waiting for the previous transaction to be confirmed"
+                    : undefined
               }
               className="btn-primary flex-1"
             >
@@ -824,7 +888,7 @@ export default function CreatePage() {
         invoice={previewInvoice}
         open={preview && Boolean(previewInvoice)}
         onClose={() => setPreview(false)}
-        onConfirm={onSubmit}
+        onConfirm={pendingTx.blocked ? undefined : onSubmit}
         confirming={submitting}
       />
     </div>

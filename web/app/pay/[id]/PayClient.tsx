@@ -17,13 +17,15 @@ import { InvoicePreview } from "@/components/InvoiceDocument";
 import { TrustlineButton } from "@/components/TrustlineButton";
 import { FaucetButton } from "@/components/FaucetButton";
 import {
+  checkTransaction,
   fundInvoice,
   getInvoice,
   getTokenBalance,
   hasTokenTrustline,
 } from "@/lib/contract";
 import { TxErrorAlert } from "@/components/TxErrorAlert";
-import { describeError, type ErrorView } from "@/lib/errors";
+import { describeError, PayLoopError, type ErrorView } from "@/lib/errors";
+import { usePendingTransaction } from "@/lib/use-pending-transaction";
 import {
   formatAmount,
   formatDate,
@@ -41,7 +43,16 @@ import { trackEvent } from "@/lib/analytics";
 import { useAsyncResource } from "@/lib/use-async-resource";
 
 export default function PayClient({ id }: { id: string }) {
-  const { address, openWalletPicker, connecting, wrongNetwork } = useWallet();
+  const {
+    address,
+    openWalletPicker,
+    connecting,
+    wrongNetwork,
+    recordTransaction,
+  } = useWallet();
+  // #259: a payment whose confirmation timed out. Paying again is blocked
+  // until it is resolved, or the client could pay twice.
+  const pendingTx = usePendingTransaction();
   const [balance, setBalance] = useState<bigint | null>(null);
   const [paying, setPaying] = useState(false);
   // Errors from actions on this page (paying, copying). Load errors come from
@@ -109,8 +120,35 @@ export default function PayClient({ id }: { id: string }) {
     }
   }
 
+  async function recheckPendingPayment() {
+    if (!invoice) return;
+    const check = await pendingTx.recheck((hash, validUntil) =>
+      checkTransaction(hash, {
+        validUntil,
+        invoiceId: invoice.id,
+        payer: address ?? undefined,
+      }),
+    );
+    if (!check) return;
+    if (check.status === "SUCCESS") {
+      setPayError(null);
+      setPaidHash(check.hash);
+      recordTransaction("pay", check.hash, invoice.id);
+      trackEvent("invoice_paid");
+      await load();
+    } else if (check.status === "FAILED") {
+      setPayError(
+        describeError(check.error, { contractId: config.contractId }),
+      );
+    } else if (check.status === "EXPIRED") {
+      setPayError(
+        describeError(new PayLoopError("TX_EXPIRED", { txHash: check.hash })),
+      );
+    }
+  }
+
   async function pay() {
-    if (!address || !invoice) return;
+    if (!address || !invoice || pendingTx.blocked) return;
     setActionError(null);
     setPayError(null);
     setPaying(true);
@@ -121,6 +159,7 @@ export default function PayClient({ id }: { id: string }) {
         address !== invoice.client && !isInvoiceOwner(address, invoice);
       const res = await fundInvoice(address, invoice.id, thirdParty);
       setPaidHash(res.hash);
+      recordTransaction("pay", res.hash, invoice.id);
       trackEvent("invoice_paid");
       await load();
     } catch (e) {
@@ -131,6 +170,9 @@ export default function PayClient({ id }: { id: string }) {
       } else if (view.code === "ALREADY_PAID") {
         // Someone else (or an earlier attempt) already paid; show the new state.
         await load();
+      } else if (pendingTx.track(view) && view.txHash) {
+        // Keep the hash findable from the wallet menu while it is unresolved.
+        recordTransaction("pay", view.txHash, invoice.id);
       }
       setPayError(view);
     } finally {
@@ -331,7 +373,14 @@ export default function PayClient({ id }: { id: string }) {
           </div>
         )}
 
-        {payError && <TxErrorAlert view={payError} />}
+        {payError && (
+          <TxErrorAlert
+            view={payError}
+            onRecheck={pendingTx.pending ? recheckPendingPayment : undefined}
+            checking={pendingTx.pending?.checking ?? false}
+            note={pendingTx.pending?.note ?? null}
+          />
+        )}
 
         {error && (
           <Alert kind="error">
@@ -418,11 +467,18 @@ export default function PayClient({ id }: { id: string }) {
                     )}
                     <button
                       onClick={pay}
-                      disabled={paying || insufficient || wrongNetwork}
+                      disabled={
+                        paying ||
+                        insufficient ||
+                        wrongNetwork ||
+                        pendingTx.blocked
+                      }
                       title={
                         wrongNetwork
                           ? "Switch Freighter to Testnet first"
-                          : undefined
+                          : pendingTx.blocked
+                            ? "Waiting for the previous payment to be confirmed"
+                            : undefined
                       }
                       className="btn-primary w-full"
                     >

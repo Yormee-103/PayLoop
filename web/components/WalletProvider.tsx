@@ -25,6 +25,13 @@ import {
   type WalletId,
 } from "@/lib/wallet";
 import { clearDashboardCache } from "@/lib/dashboard-cache";
+import {
+  addRecentTransaction,
+  clearRecentTransactions as clearStoredRecentTransactions,
+  readRecentTransactions,
+  type RecentTransaction,
+  type RecentTxKind,
+} from "@/lib/recent-transactions";
 import { WalletPicker } from "./WalletPicker";
 
 type WalletContextValue = {
@@ -43,6 +50,14 @@ type WalletContextValue = {
   disconnect: () => Promise<void>;
   openWalletPicker: () => void;
   closeWalletPicker: () => void;
+  /** The active wallet's recent transactions, newest first (#260). */
+  recentTransactions: RecentTransaction[];
+  recordTransaction: (
+    kind: RecentTxKind,
+    hash: string,
+    invoiceId?: string | null,
+  ) => void;
+  clearRecentTransactions: () => void;
 };
 
 const WalletContext = createContext<WalletContextValue | null>(null);
@@ -56,6 +71,28 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   const [connecting, setConnecting] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [recentTransactions, setRecentTransactions] = useState<
+    RecentTransaction[]
+  >([]);
+
+  // Only the active wallet's list is shown (and stored).
+  useEffect(() => {
+    setRecentTransactions(readRecentTransactions(address));
+  }, [address]);
+
+  const recordTransaction = useCallback(
+    (kind: RecentTxKind, hash: string, invoiceId?: string | null) => {
+      setRecentTransactions(
+        addRecentTransaction(address, { hash, kind, invoiceId }),
+      );
+    },
+    [address],
+  );
+
+  const clearRecentTransactions = useCallback(() => {
+    clearStoredRecentTransactions();
+    setRecentTransactions([]);
+  }, []);
 
   // Rehydrate the last chosen adapter. detect() is read-only: users still
   // confirm a connection when the wallet needs a fresh permission grant.
@@ -202,6 +239,9 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       disconnect,
       openWalletPicker,
       closeWalletPicker,
+      recentTransactions,
+      recordTransaction,
+      clearRecentTransactions,
     }),
     [
       address,
@@ -218,6 +258,9 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       disconnect,
       openWalletPicker,
       closeWalletPicker,
+      recentTransactions,
+      recordTransaction,
+      clearRecentTransactions,
     ]
   );
 

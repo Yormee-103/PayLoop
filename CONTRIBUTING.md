@@ -21,6 +21,25 @@ Open a GitHub issue. A good bug report includes:
 Feature requests are also welcome as issues — include the user problem you're
 trying to solve rather than a specific implementation.
 
+## Getting started
+
+Setting up Rust (`1.98.1`, `wasm32v1-none` target), the Stellar CLI, and
+Node 22 by hand is a lot to ask a new contributor before they can even run
+the tests. The fastest path is the included dev container
+(`.devcontainer/`), which has all of that preinstalled:
+
+1. Install the [Dev Containers VS Code extension](https://marketplace.visualstudio.com/items?itemName=ms-vscode-remote.remote-containers)
+   (or open the repo in a [GitHub Codespace](https://github.com/features/codespaces),
+   which uses the same config automatically).
+2. Open the repo, then **Reopen in Container** (or **Dev Containers: Rebuild and Reopen in Container**
+   if you change the Dockerfile).
+3. Once it's built, `cd contracts && cargo test` and `cd web && npm run build`
+   both run exactly as they do in CI.
+
+Prefer a local setup instead? See the version pins in `rust-toolchain.toml`
+and `.github/workflows/contract.yml` (`STELLAR_CLI_RELEASE`) and the README's
+prerequisites section.
+
 ## Submitting a pull request
 
 1. Fork, then create a branch off `main` (e.g. `fix/faucet-rate-limit`).

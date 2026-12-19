@@ -1,0 +1,9 @@
+# See https://docs.github.com/articles/about-codeowners for syntax.
+# Order matters: the last matching pattern takes precedence.
+
+* @Yormee-103
+
+/contracts/ @Yormee-103
+/web/ @Yormee-103
+/.github/workflows/ @Yormee-103
+/docs/ @Yormee-103

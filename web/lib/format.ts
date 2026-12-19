@@ -21,10 +21,15 @@ export function fromBaseUnits(
   decimals: number = config.tokenDecimals
 ): string {
   const b = typeof base === "bigint" ? base : BigInt(base);
+  // Work on the magnitude so a negative remainder never leaks its own sign
+  // into the fraction ("-1.-5").
+  const negative = b < 0n;
+  const abs = negative ? -b : b;
   const divisor = 10n ** BigInt(decimals);
-  const whole = b / divisor;
-  const frac = (b % divisor).toString().padStart(decimals, "0").replace(/0+$/, "");
-  return frac ? `${whole}.${frac}` : whole.toString();
+  const whole = abs / divisor;
+  const frac = (abs % divisor).toString().padStart(decimals, "0").replace(/0+$/, "");
+  const sign = negative ? "-" : "";
+  return frac ? `${sign}${whole}.${frac}` : `${sign}${whole}`;
 }
 
 // Locale-aware grouping: "en" uses commas, "fr" uses narrow no-break spaces.

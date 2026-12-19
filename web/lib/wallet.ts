@@ -1,115 +1,162 @@
 // Wallet facade used by the app. Only this module imports concrete adapters,
 // so contract.ts and the UI never import a wallet SDK directly.
 
-import {
-  isConnected,
-  isAllowed,
-  setAllowed,
-  getAddress,
-  getNetwork,
-  signTransaction,
-  WatchWalletChanges,
-} from "@stellar/freighter-api";
 import { config } from "./config";
 import { PayLoopError, toPayLoopError } from "./errors";
-import type { WalletChange } from "./wallet-state";
+import { WRONG_NETWORK_MESSAGE } from "./wallet/errors";
+import { createFreighterAdapter } from "./wallet/freighter";
+import { isExpectedNetwork } from "./wallet/networks";
+import { DEFAULT_WALLET_ID } from "./wallet/registry";
+import { readStoredWallet } from "./wallet/storage";
+import type {
+  Unsubscribe,
+  WalletAdapter,
+  WalletChange,
+  WalletId,
+  WalletNetwork,
+  WalletState,
+} from "./wallet/types";
+import { createWalletKitAdapter } from "./wallet/wallet-kit";
 
-export type WalletState = {
-  installed: boolean;
-  address: string | null;
-  network: string | null;
-  networkPassphrase: string | null;
-};
+export type {
+  Unsubscribe,
+  WalletAdapter,
+  WalletChange,
+  WalletId,
+  WalletNetwork,
+  WalletOption,
+  WalletState,
+} from "./wallet/types";
+export {
+  DEFAULT_WALLET_ID,
+  WALLET_OPTIONS,
+  getWalletOptions,
+  getWalletOption,
+  isWalletId,
+} from "./wallet/registry";
+export {
+  WALLET_CONNECT_MESSAGE,
+  WALLET_DECLINED_MESSAGE,
+  WALLET_GENERIC_MESSAGE,
+  WALLET_NOT_FOUND_MESSAGE,
+  WALLET_SIGN_MESSAGE,
+  WRONG_NETWORK_MESSAGE,
+  walletErrorMessage,
+} from "./wallet/errors";
+export {
+  clearStoredWallet,
+  readStoredWallet,
+  storeWallet,
+} from "./wallet/storage";
 
-export async function detectWallet(): Promise<WalletState> {
-  const empty: WalletState = {
+const adapters = new Map<WalletId, WalletAdapter>();
+
+export function getWalletAdapter(id: WalletId): WalletAdapter {
+  let adapter = adapters.get(id);
+  if (!adapter) {
+    adapter =
+      id === "freighter"
+        ? createFreighterAdapter()
+        : createWalletKitAdapter(id);
+    adapters.set(id, adapter);
+  }
+  return adapter;
+}
+
+let activeWalletId: WalletId | null = null;
+
+export function setActiveWallet(id: WalletId): void {
+  activeWalletId = id;
+}
+
+export function getActiveWalletId(): WalletId {
+  return activeWalletId ?? readStoredWallet()?.id ?? DEFAULT_WALLET_ID;
+}
+
+function emptyState(): WalletState {
+  return {
     installed: false,
     address: null,
     network: null,
     networkPassphrase: null,
   };
-  if (typeof window === "undefined") return empty;
+}
+
+export async function detectWallet(
+  id: WalletId = getActiveWalletId(),
+): Promise<WalletState> {
   try {
-    const connected = await isConnected();
-    if (!connected.isConnected) return empty;
-    const allowed = await isAllowed();
-    if (!allowed.isAllowed) {
-      return { ...empty, installed: true };
-    }
-    const [addr, net] = await Promise.all([getAddress(), getNetwork()]);
-    return {
-      installed: true,
-      address: addr.address || null,
-      network: net.network || null,
-      networkPassphrase: net.networkPassphrase || null,
-    };
+    return await getWalletAdapter(id).detect();
   } catch {
-    return empty;
+    return emptyState();
   }
 }
 
-// Freighter's WatchWalletChanges polls the extension and reports account and
-// network switches. Return a stop function so the provider can clean up.
-export function watchWallet(
-  onChange: (change: WalletChange) => void,
-): () => void {
-  if (typeof window === "undefined") return () => {};
-  const watcher = new WatchWalletChanges(3000);
-  watcher.watch(onChange);
-  return () => watcher.stop();
+export async function connectWallet(
+  id: WalletId = getActiveWalletId(),
+): Promise<string> {
+  const address = await getWalletAdapter(id).connect();
+  setActiveWallet(id);
+  return address;
 }
 
-export async function connectWallet(): Promise<string> {
-  if (typeof window === "undefined") throw new Error("No window");
-  const connected = await isConnected();
-  if (!connected.isConnected) {
-    throw new PayLoopError("WALLET_UNAVAILABLE", {
-      message:
-        "Freighter wallet not found. Install it from freighter.app to continue.",
-    });
+export async function getWalletNetwork(
+  id: WalletId = getActiveWalletId(),
+): Promise<WalletNetwork> {
+  return getWalletAdapter(id).getNetwork();
+}
+
+export async function disconnectWallet(
+  id: WalletId = getActiveWalletId(),
+): Promise<void> {
+  try {
+    await getWalletAdapter(id).disconnect?.();
+  } catch {
+    // Clearing local state still disconnects PayLoop from the user's view.
   }
-  const res = await setAllowed();
-  if (!res.isAllowed) {
-    throw new PayLoopError("USER_REJECTED", {
-      message: "Wallet connection was declined.",
-    });
+}
+
+export async function subscribeWalletChanges(
+  id: WalletId,
+  listener: (change: WalletChange) => void,
+): Promise<Unsubscribe> {
+  const adapter = getWalletAdapter(id);
+  if (!adapter.subscribe) return () => {};
+  try {
+    return await adapter.subscribe(listener);
+  } catch {
+    return () => {};
   }
-  const addr = await getAddress();
-  if (addr.error || !addr.address) {
-    throw new PayLoopError("WALLET_UNAVAILABLE", {
-      cause: addr.error,
-      message:
-        "Could not read your wallet address. Unlock Freighter and try again.",
-    });
-  }
-  return addr.address;
 }
 
 // contract.ts calls this unchanged. Guard against a wallet that reports a
 // different network before asking for a signature, so users get one clear,
 // wallet-agnostic message instead of a failed transaction.
+//
+// Failures are thrown as `PayLoopError` (see lib/errors.ts) so callers can
+// show plain language: a declined request becomes USER_REJECTED, anything the
+// classifier does not recognise becomes WALLET_UNAVAILABLE with the adapter's
+// wallet-neutral message.
 export async function signXdr(xdr: string): Promise<string> {
-  let res: Awaited<ReturnType<typeof signTransaction>>;
-  try {
-    res = await signTransaction(xdr, {
-      networkPassphrase: config.networkPassphrase,
-    });
-  } catch (e) {
-    throw toPayLoopError(e);
-  }
-  if (res.error) {
-    // Freighter's `error` is an object ({ code, message }), not a string. Passing
-    // it to `new Error()` produced "[object Object]". A declined request is
-    // { code: -4 }.
-    const mapped = toPayLoopError(res.error);
-    throw mapped.code === "UNKNOWN"
-      ? new PayLoopError("WALLET_UNAVAILABLE", { cause: res.error })
-      : mapped;
-  }
-  if (!res.signature) {
+  const adapter = getWalletAdapter(getActiveWalletId());
+  const network = await adapter.getNetwork().catch(() => null);
+  if (
+    network &&
+    !isExpectedNetwork(network.networkPassphrase, config.networkPassphrase)
+  ) {
     throw new PayLoopError("WALLET_UNAVAILABLE", {
-      message: "Failed to sign transaction.",
+      message: WRONG_NETWORK_MESSAGE,
     });
   }
-  return res.signature;
+  try {
+    return await adapter.signXdr(xdr);
+  } catch (cause) {
+    const mapped = toPayLoopError(cause);
+    if (mapped.code !== "UNKNOWN") throw mapped;
+    throw new PayLoopError("WALLET_UNAVAILABLE", {
+      cause,
+      message:
+        cause instanceof Error && cause.message ? cause.message : undefined,
+    });
+  }
 }

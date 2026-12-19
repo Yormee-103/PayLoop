@@ -1,9 +1,9 @@
 export type {
   PasskeyCredentialRecord,
   PasskeyFundInvoicePrototypeResult,
-  WalletAccount,
-  WalletAdapter,
-  WalletKind,
+  PasskeyWalletAccount,
+  PasskeyWalletAdapter,
+  PasskeyWalletKind,
   WebAuthnSignaturePayload,
 } from "./types";
 

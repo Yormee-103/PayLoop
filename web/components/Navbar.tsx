@@ -62,6 +62,7 @@ export function Navbar() {
     clearError,
     openWalletPicker,
     wrongNetwork,
+    installed,
   } = useWallet();
   const { theme, toggle } = useTheme();
   const { t } = useLocale();

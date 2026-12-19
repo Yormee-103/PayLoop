@@ -366,7 +366,7 @@ async function invokeSigned(
     config.networkPassphrase,
   );
   // Known before submission, so even a lost response can point at the explorer.
-  const hash = signedTx.hash().toString("hex");
+  const hash = Buffer.from(signedTx.hash()).toString("hex");
 
   // Stage 3: submit. From here on a thrown error does not mean the transaction
   // was not applied, so it is reported as "unconfirmed", never as "failed".

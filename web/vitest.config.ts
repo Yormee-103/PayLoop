@@ -15,9 +15,12 @@ export default defineConfig({
     // Node by default. Component tests opt into the DOM per file with a
     // `// @vitest-environment jsdom` comment.
     environment: "node",
-    include: ["lib/**/*.test.ts", "components/**/*.test.tsx"],
+    include: [
+      "lib/**/*.test.ts",
+      "lib/**/*.test.tsx",
+      "components/**/*.test.tsx",
+    ],
     setupFiles: ["./vitest.setup.ts"],
-    include: ["lib/**/*.test.ts", "lib/**/*.test.tsx"],
     coverage: {
       provider: "v8",
       reporter: ["text", "html", "text-summary"],

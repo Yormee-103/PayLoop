@@ -75,7 +75,7 @@ test("fromBaseUnits: removes trailing zeros", () => {
 
 test("fromBaseUnits: handles numeric and string input", () => {
   assert.equal(fromBaseUnits(100_0000000n), "100");
-  assert.equal(fromBaseUnits("100000000"), "100");
+  assert.equal(fromBaseUnits("1000000000"), "100");
   assert.equal(fromBaseUnits(100_0000000), "100");
 });
 
@@ -103,7 +103,7 @@ test("formatAmount: preserves decimals with comma separators", () => {
 });
 
 test("formatAmount: works with string and numeric input", () => {
-  assert.equal(formatAmount("1000000000"), "10");
+  assert.equal(formatAmount("100000000"), "10");
   assert.equal(formatAmount(1000_0000000n), "1,000");
 });
 
@@ -138,8 +138,8 @@ test("formatNaira: formats with two decimal places", () => {
 test("shortAddress: truncates long addresses", () => {
   const addr = "GAEECBB7C5ODFEWEIWFMXRULHJ6YBTFBHEWFBJQPJ3JZJXHZZMDHDKMU";
   const short = shortAddress(addr, 4);
-  assert.equal(short, "GAEE…HDMU");
-  assert.equal(short.length, 11); // 4 + 3 (…) + 4
+  assert.equal(short, "GAEE…DKMU");
+  assert.equal(short.length, 9); // 4 + 1 (…) + 4
 });
 
 test("shortAddress: returns address unchanged if too short", () => {
@@ -151,10 +151,10 @@ test("shortAddress: returns address unchanged if too short", () => {
 test("shortAddress: accepts custom character count", () => {
   const addr = "GAEECBB7C5ODFEWEIWFMXRULHJ6YBTFBHEWFBJQPJ3JZJXHZZMDHDKMU";
   const short3 = shortAddress(addr, 3);
-  assert.equal(short3, "GAE…DMU");
+  assert.equal(short3, "GAE…KMU");
   
   const short6 = shortAddress(addr, 6);
-  assert.equal(short6, "GAEECB…HDKMU");
+  assert.equal(short6, "GAEECB…DHDKMU");
 });
 
 test("shortAddress: handles empty and null input", () => {

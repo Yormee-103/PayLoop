@@ -268,3 +268,9 @@ Good first issues are labeled `good first issue`. Another low-risk entry point
 is improving docs or tests for the contract
 (`contracts/invoice/README.md` documents the lifecycle, auth matrix and error
 codes).
+
+## GitHub Actions convention
+
+Workflow `uses:` entries are pinned to full commit SHAs with a trailing version
+comment (for example `actions/checkout@<sha> # v7`). When updating an action,
+replace both the SHA and the comment together; Dependabot keeps these pins fresh.

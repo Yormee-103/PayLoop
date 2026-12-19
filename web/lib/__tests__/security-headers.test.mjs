@@ -167,5 +167,22 @@ test("next.config.mjs applies security headers to all routes via /(.*)", async (
   const map = toHeaderMap(rules[0].headers);
   assert.equal(map["X-Frame-Options"], "DENY");
   assert.equal(map["X-Content-Type-Options"], "nosniff");
-  assert.ok(map["Content-Security-Policy"]);
+  // CSP (and Reporting-Endpoints) are set per request in middleware so they can
+  // carry a fresh nonce; next.config intentionally omits them to avoid emitting
+  // a second, conflicting policy.
+  assert.ok(!map["Content-Security-Policy"]);
+  assert.ok(!map["Reporting-Endpoints"]);
+});
+
+test("script-src uses per-request nonces and never unsafe-inline", () => {
+  const withNonce = parseDirectives(
+    buildCspDirectives({ NODE_ENV: "production" }, "abc123"),
+  );
+  const withoutNonce = parseDirectives(buildCspDirectives({ NODE_ENV: "production" }));
+
+  assert.ok(withNonce["script-src"].includes("'nonce-abc123'"));
+  assert.ok(!withNonce["script-src"].includes("'unsafe-inline'"));
+  assert.ok(!withoutNonce["script-src"].includes("'unsafe-inline'"));
+  assert.ok(withNonce["report-uri"].includes("/api/csp-report"));
+  assert.ok(withNonce["report-to"].includes("csp-endpoint"));
 });

@@ -86,3 +86,11 @@ the issue before public disclosure.
 - Testnet-only shared-state caveats anyone can verify on-chain: the faucet
   mints freely (test asset), so testnet balances carry no mainnet value. This
   does not imply mainnet equivalence.
+
+## Dependency audit exceptions
+
+Web CI runs `npm audit --omit=dev --audit-level=high` and fails on high or
+critical advisories in production dependencies. A temporary exception must be
+recorded in this file with the advisory ID, affected package, reason, owner,
+and expiry date before a workflow allow-list entry is added. Exceptions are
+time-bound and reviewed at expiry; do not add blanket allow-lists.

@@ -47,7 +47,7 @@ export function extractOrigin(rawUrl) {
  * Allows Soroban RPC, Horizon, Sentry (including Replay blob workers), and
  * Vercel Analytics while keeping frame/object/base/form directives strict.
  */
-export function buildCspDirectives(env = process.env) {
+export function buildCspDirectives(env = process.env, nonce = "") {
   const isProd = env.NODE_ENV === "production";
 
   const rpcOrigin = extractOrigin(env.NEXT_PUBLIC_RPC_URL ?? DEFAULT_RPC_URL);
@@ -56,11 +56,13 @@ export function buildCspDirectives(env = process.env) {
   );
   const sentryOrigin = extractOrigin(env.NEXT_PUBLIC_SENTRY_DSN);
 
-  const scriptSrc = [
-    "'self'",
-    "'unsafe-inline'",
-    VERCEL_ANALYTICS_SCRIPT_ORIGIN,
-  ];
+  const scriptSrc = ["'self'"];
+  if (nonce) {
+    // Per-request nonce generated in middleware; Next.js applies it to its
+    // inline bootstrap scripts via the `x-nonce` request header.
+    scriptSrc.push(`'nonce-${nonce}'`);
+  }
+  scriptSrc.push(VERCEL_ANALYTICS_SCRIPT_ORIGIN);
   if (!isProd) {
     scriptSrc.push("'unsafe-eval'");
   }
@@ -96,6 +98,8 @@ export function buildCspDirectives(env = process.env) {
     `script-src ${scriptSrc.join(" ")}`,
     "worker-src 'self' blob:",
     `connect-src ${connectSrc.join(" ")}`,
+    "report-uri /api/csp-report",
+    "report-to csp-endpoint",
   ];
 
   const isHttpsDeployment =
@@ -122,8 +126,8 @@ export function buildStructuralEnforcingCsp() {
  * alongside the structural enforcing CSP; set `CSP_ENFORCE=true` to enforce
  * the full policy directly.
  */
-export function buildSecurityHeaders(env = process.env) {
-  const fullCsp = buildCspDirectives(env);
+export function buildSecurityHeaders(env = process.env, nonce = "") {
+  const fullCsp = buildCspDirectives(env, nonce);
   const enforceFullCsp = env.CSP_ENFORCE === "true";
 
   // Keep clipboard-write allowed because AddressChip, InvoiceCard, and ShareMenu
@@ -149,6 +153,10 @@ export function buildSecurityHeaders(env = process.env) {
       key: "Permissions-Policy",
       value:
         "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()",
+    },
+    {
+      key: "Reporting-Endpoints",
+      value: 'csp-endpoint="/api/csp-report"',
     },
   ];
 

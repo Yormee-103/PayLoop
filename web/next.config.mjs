@@ -54,7 +54,10 @@ const baseConfig = {
     return [
       {
         source: "/(.*)",
-        headers: buildSecurityHeaders(),
+        // CSP is set per request in middleware so it can carry a fresh nonce.
+        headers: buildSecurityHeaders().filter(
+          ({ key }) => !key.startsWith("Content-Security-Policy") && key !== "Reporting-Endpoints",
+        ),
       },
     ];
   },

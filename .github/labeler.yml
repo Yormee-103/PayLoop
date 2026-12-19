@@ -1,0 +1,14 @@
+contract:
+  - changed-files:
+      - any-glob-to-any-file: "contracts/**"
+
+web:
+  - changed-files:
+      - any-glob-to-any-file: "web/**"
+
+documentation:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "docs/**"
+          - "**/*.md"
+          - "**/*.mdx"

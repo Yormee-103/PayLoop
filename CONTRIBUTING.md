@@ -170,6 +170,9 @@ command with `LEFTHOOK=0`.
 
 ## Review process
 
+- `.github/CODEOWNERS` maps `contracts/`, `web/`, `.github/workflows/` and
+  `docs/` to the maintainer, so GitHub requests their review automatically on
+  a matching PR; update it if ownership of an area changes.
 - Maintainers review PRs by impact area: contract changes get a deliberate
   security/authorization read (`require_auth` placement, error paths, storage
   growth) before approval; web changes get a UX-and-truthfulness read

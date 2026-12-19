@@ -252,6 +252,15 @@ NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID=a1b2c3d4e5f6...
 - **Relay dependency:** Pairing and signing require reachability to the WalletConnect relay (`wss://relay.walletconnect.com` / `.org`). Corporate firewalls blocking WebSockets will prevent mobile signing.
 - **Signing method:** PayLoop requests `stellar_signXDR` (`WalletConnectAllowedMethods.SIGN`) and submits the signed envelope through its configured Soroban RPC endpoint.
 
+#### `NEXT_PUBLIC_ENABLE_PASSKEY_WALLET`
+**Type:** `"true"` | unset (optional feature flag)
+**Default:** unset (disabled)
+**Description:** Enables the passkey wallet option in the wallet picker (`web/lib/wallet/index.ts`).
+
+```bash
+NEXT_PUBLIC_ENABLE_PASSKEY_WALLET=true
+```
+
 ## Configuration Examples
 
 ### Testnet Setup (Local Development)

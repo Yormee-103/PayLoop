@@ -37,6 +37,8 @@ import {
   type InvoiceScanResult,
   type ScanCache,
 } from "./invoice-scan";
+import { createCallCache } from "./call-cache";
+import { checkTransactionStatus, type TransactionCheck } from "./tx-recovery";
 
 export type InvoiceStatus = "Pending" | "Paid";
 
@@ -200,7 +202,25 @@ export async function getAllowedTokenIds(): Promise<string[]> {
   return tokens.map((t) => t.id);
 }
 
-export async function getInvoice(id: string): Promise<Invoice | null> {
+// Several components (Pay page, Activity feed, scan) can request the same
+// invoice or history at the same time; a short TTL keyed cache collapses
+// concurrent identical reads into one RPC call. Invalidated after writes
+// that change the underlying data (see createInvoice/fundInvoice below).
+// Exported so cache sharing/invalidation can be exercised directly in tests
+// without mocking the Stellar RPC/Horizon clients that back the real reads.
+const READ_CACHE_TTL_MS = 5_000;
+const invoiceCache = createCallCache<string, Invoice | null>(READ_CACHE_TTL_MS);
+const invoiceHistoryCache = createCallCache<string, Invoice[]>(
+  READ_CACHE_TTL_MS,
+);
+
+function invalidateInvoiceCaches(id?: string, freelancer?: string): void {
+  if (id !== undefined) invoiceCache.invalidate(id);
+  if (freelancer !== undefined) invoiceHistoryCache.invalidate(freelancer);
+  clearInvoiceScanCache();
+}
+
+async function fetchInvoice(id: string): Promise<Invoice | null> {
   // Ids that can never exist (non-numeric, negative, > u64::MAX) are "not
   // found" without touching the RPC or throwing from BigInt().
   if (!isValidInvoiceId(id)) return null;
@@ -219,14 +239,22 @@ export async function getInvoice(id: string): Promise<Invoice | null> {
   }
 }
 
-export async function getInvoiceHistory(
-  freelancer: string,
-): Promise<Invoice[]> {
+export function getInvoice(id: string): Promise<Invoice | null> {
+  return invoiceCache.get(id, () => fetchInvoice(id));
+}
+
+async function fetchInvoiceHistory(freelancer: string): Promise<Invoice[]> {
   const raw = await simulateRead("get_invoice_history", [
     new Address(freelancer).toScVal(),
   ]);
   if (!Array.isArray(raw)) return [];
   return (raw as RawInvoice[]).map(decodeInvoice);
+}
+
+export function getInvoiceHistory(freelancer: string): Promise<Invoice[]> {
+  return invoiceHistoryCache.get(freelancer, () =>
+    fetchInvoiceHistory(freelancer),
+  );
 }
 
 // Walks invoice ids from 1 upward until the first gap / not-found, producing a
@@ -258,9 +286,15 @@ export function clearInvoiceScanCache(): void {
   scanCaches.clear();
 }
 
-export async function getTokenBalance(
+const tokenBalanceCache = createCallCache<string, bigint>(READ_CACHE_TTL_MS);
+
+function tokenBalanceCacheKey(address: string, tokenId: string): string {
+  return `${tokenId}:${address}`;
+}
+
+async function fetchTokenBalance(
   address: string,
-  tokenId: string = config.tokenId,
+  tokenId: string,
 ): Promise<bigint> {
   // Failures (simulation errors, RPC errors, a missing return value) must
   // surface to the caller: returning 0n here made the UI show a false
@@ -269,6 +303,18 @@ export async function getTokenBalance(
     new Address(address).toScVal(),
   ]);
   return parseTokenBalance(raw);
+}
+
+export function getTokenBalance(
+  address: string,
+  tokenId: string = config.tokenId,
+): Promise<bigint> {
+  const key = tokenBalanceCacheKey(address, tokenId);
+  return tokenBalanceCache.get(key, () => fetchTokenBalance(address, tokenId));
+}
+
+function invalidateTokenBalance(address: string, tokenId: string): void {
+  tokenBalanceCache.invalidate(tokenBalanceCacheKey(address, tokenId));
 }
 
 // --- Write calls (simulate -> prepare -> sign -> submit) ------------------
@@ -321,7 +367,12 @@ async function invokeSigned(
     config.networkPassphrase,
   );
   // Known before submission, so even a lost response can point at the explorer.
-  const hash = signedTx.hash().toString("hex");
+  const hash = Buffer.from(signedTx.hash()).toString("hex");
+  // After this ledger time the transaction can never be included, which lets
+  // a timed-out submission be resolved later (#259).
+  const maxTime =
+    "timeBounds" in signedTx ? Number(signedTx.timeBounds?.maxTime ?? 0) : 0;
+  const validUntil = maxTime > 0 ? maxTime : undefined;
 
   // Stage 3: submit. From here on a thrown error does not mean the transaction
   // was not applied, so it is reported as "unconfirmed", never as "failed".
@@ -329,7 +380,7 @@ async function invokeSigned(
   try {
     sent = await srv.sendTransaction(signedTx);
   } catch (e) {
-    throw timeoutError(hash, e);
+    throw timeoutError(hash, e, validUntil);
   }
   if (sent.status === "ERROR") {
     throw submissionError(sent.errorResult, hash);
@@ -358,7 +409,7 @@ async function invokeSigned(
     !getResult ||
     getResult.status === rpc.Api.GetTransactionStatus.NOT_FOUND
   ) {
-    throw timeoutError(sent.hash, lastError);
+    throw timeoutError(sent.hash, lastError, validUntil);
   }
   if (getResult.status === rpc.Api.GetTransactionStatus.FAILED) {
     throw failedTransactionError(getResult.resultXdr, sent.hash);
@@ -368,6 +419,34 @@ async function invokeSigned(
     ? scValToNative(getResult.returnValue)
     : null;
   return { hash: sent.hash, returnValue };
+}
+
+/**
+ * Asks the network once about a transaction whose confirmation timed out
+ * (#259). On success the cached reads it affects are dropped, so the page
+ * shows the new state. Pass what the transaction touched: the invoice id for
+ * a payment, the freelancer for a create, and the payer's address.
+ */
+export async function checkTransaction(
+  hash: string,
+  context: {
+    validUntil?: number | null;
+    invoiceId?: string;
+    freelancer?: string;
+    payer?: string;
+  } = {},
+): Promise<TransactionCheck> {
+  const srv = server();
+  const result = await checkTransactionStatus(
+    hash,
+    (h) => srv.getTransaction(h),
+    { validUntil: context.validUntil },
+  );
+  if (result.status === "SUCCESS") {
+    invalidateInvoiceCaches(context.invoiceId, context.freelancer);
+    if (context.payer) invalidateTokenBalance(context.payer, config.tokenId);
+  }
+  return result;
 }
 
 export async function createInvoice(params: {
@@ -392,13 +471,14 @@ export async function createInvoice(params: {
       ...(tokenId ? [new Address(tokenId).toScVal()] : []),
     ],
   );
-  return {
-    id:
-      returnValue === null || returnValue === undefined
-        ? "0"
-        : String(returnValue),
-    hash,
-  };
+  const id =
+    returnValue === null || returnValue === undefined
+      ? "0"
+      : String(returnValue);
+  // The new invoice isn't in any cached id/history read yet, but the scan
+  // and this freelancer's history are now stale.
+  invalidateInvoiceCaches(undefined, params.freelancer);
+  return { id, hash };
 }
 
 export async function fundInvoice(
@@ -414,6 +494,10 @@ export async function fundInvoice(
     thirdParty,
   );
   const { hash } = await invokeSigned(payerAddress, method, args, invoiceId);
+  // The invoice just transitioned Pending -> Paid, and the payer's token
+  // balance changed; drop the stale cached reads for both.
+  invalidateInvoiceCaches(invoiceId);
+  invalidateTokenBalance(payerAddress, config.tokenId);
   return { hash };
 }
 

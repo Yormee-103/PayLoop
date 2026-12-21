@@ -1,23 +1,32 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { DESCRIPTION_HINT_ID, PublicDescriptionNotice } from "@/components/PublicDescriptionNotice";
 import Link from "next/link";
 import { useWallet } from "@/components/WalletProvider";
 import { ConnectPrompt } from "@/components/ConnectPrompt";
 import { Alert, Spinner, TxLink } from "@/components/ui";
 import { InvoicePreview } from "@/components/InvoiceDocument";
-import { createInvoice, getAllowedTokenIds } from "@/lib/contract";
+import {
+  checkTransaction,
+  createInvoice,
+  getAllowedTokenIds,
+} from "@/lib/contract";
+import { usePendingTransaction } from "@/lib/use-pending-transaction";
 import { TxErrorAlert } from "@/components/TxErrorAlert";
-import { describeError, type ErrorView } from "@/lib/errors";
-import { dueDateError, todayDateInputValue } from "@/lib/invoice-helpers";
+import {
+  describeError,
+  PayLoopError,
+  type ErrorView,
+} from "@/lib/errors";
+import { BulkInvoices } from "@/components/BulkInvoices";
 import { errorMessage } from "@/lib/async-resource";
 import {
   dueDateError,
   dueDateToUnix,
   todayDateInputValue,
 } from "@/lib/invoice-helpers";
-import { toBaseUnits } from "@/lib/format";
-import { dueDateError, todayDateInputValue } from "@/lib/invoice-helpers";
+import { formatAmount, toBaseUnits } from "@/lib/format";
 import { config, getTokenConfig, isConfigured, tokens } from "@/lib/config";
 import { useTokenMeta } from "@/lib/use-token-meta";
 import { trackEvent } from "@/lib/analytics";
@@ -52,7 +61,10 @@ type Result = { id: string; hash: string };
 const DRAFT_STORAGE_KEY = "payloop.create.draft";
 
 export default function CreatePage() {
-  const { address, wrongNetwork } = useWallet();
+  const { address, wrongNetwork, recordTransaction } = useWallet();
+  // #259: a create whose confirmation timed out. Until it is resolved the form
+  // cannot submit again, or the same invoice could be created twice.
+  const pendingTx = usePendingTransaction();
   const [client, setClient] = useState("");
   const [amount, setAmount] = useState("");
   const [description, setDescription] = useState("");
@@ -122,6 +134,7 @@ export default function CreatePage() {
     }
   }, [draftRestored, client, amount, description, dueDate, tokenId]);
   const [submitting, setSubmitting] = useState(false);
+  const [bulkRunning, setBulkRunning] = useState(false);
   const [preview, setPreview] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Failure of the create transaction itself (see lib/errors.ts).
@@ -256,15 +269,18 @@ export default function CreatePage() {
     setError(null);
   }
 
+  const previewAmount = /^(?:\d+(?:\.\d*)?|\.\d+)$/.test(amount.trim())
+    ? toBaseUnits(amount, token.decimals)
+    : null;
   const previewInvoice = useMemo(
     () =>
-      client && description && Number(amount) > 0
+      client && description && previewAmount !== null && previewAmount > 0n
         ? {
             id: "—",
             freelancer: address ?? "",
             client,
             token: tokenId,
-            amount: toBaseUnits(amount, token.decimals),
+            amount: previewAmount,
             description: description.trim(),
             dueDate: dueDateToUnix(dueDate),
             status: "Pending" as const,
@@ -272,7 +288,7 @@ export default function CreatePage() {
             paidAt: 0n,
           }
         : null,
-    [client, amount, description, dueDate, address, tokenId, token.decimals],
+    [client, previewAmount, description, dueDate, address, tokenId],
   );
 
   function openPreview() {
@@ -289,7 +305,48 @@ export default function CreatePage() {
     setPreview(true);
   }
 
+  // Shared by a normal submit and a re-check that finds the create confirmed.
+  function onCreated(res: Result) {
+    setResult(res);
+    recordTransaction("create", res.hash, res.id);
+    trackEvent("invoice_created");
+    if (saveClientAfterCreate) {
+      setSavedClients(
+        saveClient({ nickname: clientNickname, address: client }),
+      );
+    }
+    setClient("");
+    setAmount("");
+    setDescription("");
+    setDueDate("");
+    setSaveClientAfterCreate(false);
+    setClientNickname("");
+    removeSafeSessionStorageItem(DRAFT_STORAGE_KEY);
+  }
+
+  async function recheckPendingCreate() {
+    const check = await pendingTx.recheck((hash, validUntil) =>
+      checkTransaction(hash, { validUntil, freelancer: address ?? undefined }),
+    );
+    if (!check) return;
+    if (check.status === "SUCCESS") {
+      setTxError(null);
+      const id =
+        check.returnValue === null || check.returnValue === undefined
+          ? "0"
+          : String(check.returnValue);
+      onCreated({ id, hash: check.hash });
+    } else if (check.status === "FAILED") {
+      setTxError(describeError(check.error, { contractId: config.contractId }));
+    } else if (check.status === "EXPIRED") {
+      setTxError(
+        describeError(new PayLoopError("TX_EXPIRED", { txHash: check.hash })),
+      );
+    }
+  }
+
   async function onSubmit() {
+    if (bulkRunning || pendingTx.blocked) return;
     setPreview(false);
     const v = validate();
     if (v) {
@@ -313,26 +370,50 @@ export default function CreatePage() {
         dueDate: dueUnix,
         token: tokenId,
       });
-      setResult(res);
-      trackEvent("invoice_created");
-      if (saveClientAfterCreate) {
-        setSavedClients(
-          saveClient({ nickname: clientNickname, address: client }),
-        );
-      }
-      setClient("");
-      setAmount("");
-      setDescription("");
-      setDueDate("");
-      setSaveClientAfterCreate(false);
-      setClientNickname("");
-      removeSafeSessionStorageItem(DRAFT_STORAGE_KEY);
+      onCreated(res);
     } catch (e) {
-      setTxError(describeError(e, { contractId: config.contractId }));
+      const view = describeError(e, { contractId: config.contractId });
+      setTxError(view);
+      if (pendingTx.track(view) && view.txHash) {
+        // Keep the hash findable from the wallet menu while it is unresolved.
+        recordTransaction("create", view.txHash, null);
+      }
     } finally {
       setSubmitting(false);
     }
   }
+
+  const livePreview = (
+    <dl className="mt-3 grid gap-3 text-sm">
+      <div>
+        <dt className="text-slate-400">From (freelancer)</dt>
+        <dd className="break-all">{address ?? "—"}</dd>
+      </div>
+      <div>
+        <dt className="text-slate-400">To (client)</dt>
+        <dd className="break-all">{client.trim() || "—"}</dd>
+      </div>
+      <div>
+        <dt className="text-slate-400">Amount</dt>
+        <dd className="break-words">
+          {previewAmount !== null
+            ? formatAmount(previewAmount, token.decimals)
+            : "—"}{" "}
+          {token.symbol}
+        </dd>
+      </div>
+      <div>
+        <dt className="text-slate-400">Description</dt>
+        <dd className="whitespace-pre-wrap break-words">
+          {description.trim() || "—"}
+        </dd>
+      </div>
+      <div>
+        <dt className="text-slate-400">Due date</dt>
+        <dd>{dueDate || "—"}</dd>
+      </div>
+    </dl>
+  );
 
   if (!configured) {
     return (
@@ -345,7 +426,7 @@ export default function CreatePage() {
   }
 
   return (
-    <div className="mx-auto max-w-xl space-y-6">
+    <div className="mx-auto max-w-5xl space-y-6">
       <div>
         <h1 className="text-2xl font-bold">New invoice</h1>
         <p className="mt-1 text-sm text-slate-400">
@@ -353,6 +434,18 @@ export default function CreatePage() {
           client funds it in the token you choose below.
         </p>
       </div>
+
+      {address && (
+        <BulkInvoices
+          key={address}
+          address={address}
+          disabled={wrongNetwork || submitting || preview || pendingTx.blocked}
+          onRunningChange={setBulkRunning}
+          onTransaction={(hash, invoiceId) =>
+            recordTransaction("create", hash, invoiceId)
+          }
+        />
+      )}
 
       {result && (
         <Alert kind="success">
@@ -373,11 +466,19 @@ export default function CreatePage() {
       )}
 
       {error && <Alert kind="error">{error}</Alert>}
-      {txError && <TxErrorAlert view={txError} />}
+      {txError && (
+        <TxErrorAlert
+          view={txError}
+          onRecheck={pendingTx.pending ? recheckPendingCreate : undefined}
+          checking={pendingTx.pending?.checking ?? false}
+          note={pendingTx.pending?.note ?? null}
+        />
+      )}
 
-      {!address ? (
+      {!address && (
         <ConnectPrompt message="Connect your wallet to create an invoice." />
-      ) : (
+      )}
+      <div className="grid items-start gap-6 lg:grid-cols-2">
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -695,7 +796,9 @@ export default function CreatePage() {
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               maxLength={120}
+              aria-describedby={DESCRIPTION_HINT_ID}
             />
+            <PublicDescriptionNotice />
           </div>
 
           <div>
@@ -727,15 +830,26 @@ export default function CreatePage() {
             <button
               type="button"
               onClick={openPreview}
+              disabled={!address || wrongNetwork || pendingTx.blocked}
               className="btn-ghost flex-1"
             >
               👀 Preview invoice
             </button>
             <button
               type="submit"
-              disabled={submitting || wrongNetwork}
+              disabled={
+                !address ||
+                submitting ||
+                wrongNetwork ||
+                bulkRunning ||
+                pendingTx.blocked
+              }
               title={
-                wrongNetwork ? "Switch Freighter to Testnet first" : undefined
+                wrongNetwork
+                  ? "Switch Freighter to Testnet first"
+                  : pendingTx.blocked
+                    ? "Waiting for the previous transaction to be confirmed"
+                    : undefined
               }
               className="btn-primary flex-1"
             >
@@ -753,13 +867,28 @@ export default function CreatePage() {
             invoice.
           </p>
         </form>
-      )}
+        <details className="card lg:hidden">
+          <summary className="cursor-pointer font-semibold">
+            Live invoice preview
+          </summary>
+          {livePreview}
+        </details>
+        <section
+          className="card hidden lg:block"
+          aria-labelledby="live-preview"
+        >
+          <h2 id="live-preview" className="font-semibold">
+            Live invoice preview
+          </h2>
+          {livePreview}
+        </section>
+      </div>
 
       <InvoicePreview
         invoice={previewInvoice}
         open={preview && Boolean(previewInvoice)}
         onClose={() => setPreview(false)}
-        onConfirm={onSubmit}
+        onConfirm={pendingTx.blocked ? undefined : onSubmit}
         confirming={submitting}
       />
     </div>

@@ -29,10 +29,11 @@ Because PayLoop prompts users to connect a wallet and sign Stellar Soroban trans
 | `font-src` | `'self'` | PayLoop uses system font stacks (`globals.css`), with no external font CDNs |
 | `img-src` | `'self' data: blob:` | App icons, generated OpenGraph images, and local browser blob/data previews |
 | `style-src` | `'self' 'unsafe-inline'` | Tailwind CSS bundle plus React inline `style={{ ... }}` attributes (e.g., progress charts and error fallbacks) |
-| `script-src` | `'self' 'unsafe-inline' https://va.vercel-scripts.com` (+ `'unsafe-eval'` in non-production) | Next.js 15 App Router inline hydration scripts and Vercel Analytics script delivery (`'unsafe-eval'` is restricted to local development) |
+| `script-src` | `'self' 'nonce-<per-request>' https://va.vercel-scripts.com` (+ `'unsafe-eval'` in non-production) | A fresh nonce is generated in middleware and forwarded to Next.js via the `x-nonce` request header; Vercel Analytics script delivery remains allowed (`'unsafe-eval'` is restricted to local development) |
 | `worker-src` | `'self' blob:` | Sentry Session Replay compression worker instantiated from a `blob:` URL |
 | `connect-src` | `'self'`, configured RPC origin, configured Horizon origin, configured Sentry DSN origin, `https://*.ingest.sentry.io`, `https://*.ingest.us.sentry.io`, `https://*.ingest.de.sentry.io`, `https://va.vercel-scripts.com`, `https://vitals.vercel-insights.com` (+ `ws: wss:` in non-production) | Soroban RPC (`NEXT_PUBLIC_RPC_URL`, defaults to `https://soroban-testnet.stellar.org`), Horizon (`NEXT_PUBLIC_HORIZON_URL`, defaults to `https://horizon-testnet.stellar.org`), Sentry error/replay ingestion (`NEXT_PUBLIC_SENTRY_DSN`), Vercel Analytics beacons, and same-origin `/api/faucet` & `/api/feedback` |
 | `upgrade-insecure-requests` | Included only when `VERCEL=1` or `NEXT_PUBLIC_SITE_URL` starts with `https://` | Upgrades mixed-content requests in HTTPS deployments without breaking local `http://localhost:3000` |
+| `report-uri` / `report-to` | `/api/csp-report` (`csp-endpoint`) | Sends violation reports to the rate-limited endpoint, which logs a scrubbed summary to Sentry |
 
 ### Notes on Wallets & Same-Origin Flows
 
@@ -58,3 +59,16 @@ When adding new external integrations, update [`web/lib/security-headers.mjs`](.
   - If the SEP-24 interactive KYC/off-ramp URL is rendered inside an `<iframe>` rather than opened in a popup window, add the anchor interactive origin to `frame-src` (replacing `'none'`).
 - **Additional Wallets (Issue #34):**
   - Browser-extension wallets (like Freighter, xBull, or Albedo extension) typically work over extension messaging without extra origins, whereas **hosted web wallets** or **WalletConnect** require adding their popup/iframe URLs (`frame-src` / `connect-src`) and WebSocket relay origins (e.g., `wss://relay.walletconnect.com`, `wss://relay.walletconnect.org`) to `connect-src`.
+
+## CSP nonce rollout
+
+Middleware generates a base64 nonce per request, sets it on the `x-nonce` request
+header for Next.js inline scripts, and includes `'nonce-<value>'` in `script-src`.
+`'unsafe-inline'` is no longer present in `script-src`; the style exception
+remains documented above. Static `next.config.mjs` no longer emits CSP headers
+to avoid overriding the per-request values.
+
+Violation reports are POSTed as `application/csp-report` or
+`application/reports+json` to `/api/csp-report`. The route enforces content type,
+an 8 KiB size cap and the shared feedback rate limiter; it stores no report
+payload and logs only a scrubbed, truncated summary to Sentry.

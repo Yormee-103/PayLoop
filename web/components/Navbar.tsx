@@ -6,7 +6,7 @@ import { usePathname } from "next/navigation";
 import { useWallet } from "./WalletProvider";
 import { useTheme } from "./ThemeProvider";
 import { LogoMark } from "./LogoMark";
-import { shortAddress } from "@/lib/format";
+import { WalletMenu } from "./WalletMenu";
 import { config } from "@/lib/config";
 
 // Minimal English fallback so this component has no dependency on the
@@ -62,6 +62,9 @@ export function Navbar() {
     clearError,
     openWalletPicker,
     wrongNetwork,
+    installed,
+    recentTransactions,
+    clearRecentTransactions,
   } = useWallet();
   const { theme, toggle } = useTheme();
   const { t } = useLocale();
@@ -123,18 +126,14 @@ export function Navbar() {
           </button>
 
           {address ? (
-            <button
-              onClick={disconnect}
-              title={t("nav.disconnect")}
-              className="btn-ghost font-mono text-xs"
-            >
-              <span
-                className={`h-2 w-2 rounded-full ${
-                  wrongNetwork ? "bg-amber-400" : "bg-emerald-400"
-                }`}
-              />
-              {shortAddress(address)}
-            </button>
+            <WalletMenu
+              address={address}
+              wrongNetwork={wrongNetwork}
+              transactions={recentTransactions}
+              onClear={clearRecentTransactions}
+              onDisconnect={() => void disconnect()}
+              disconnectLabel={t("nav.disconnect")}
+            />
           ) : (
             <button
               onClick={openWalletPicker}

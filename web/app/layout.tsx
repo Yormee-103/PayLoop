@@ -6,6 +6,7 @@ import { ThemeProvider } from "@/components/ThemeProvider";
 import { Navbar } from "@/components/Navbar";
 import { WrongNetworkBanner } from "@/components/WrongNetworkBanner";
 import { FeedbackWidget } from "@/components/FeedbackWidget";
+import { CommandPalette } from "@/components/CommandPalette";
 import { OnboardingTour } from "@/components/OnboardingTour";
 import { siteUrl } from "@/lib/site";
 import { config, configErrors, explorer } from "@/lib/config";
@@ -113,6 +114,12 @@ export default function RootLayout({
                   <Link href="/help" className="transition hover:text-white">
                     Help
                   </Link>
+                  <Link
+                    href="/settings"
+                    className="transition hover:text-white"
+                  >
+                    Settings
+                  </Link>
                   <a
                     href="https://github.com/Yormee-103/PayLoop"
                     target="_blank"
@@ -140,6 +147,7 @@ export default function RootLayout({
                 </nav>
               </div>
             </footer>
+            <CommandPalette />
             <FeedbackWidget />
             <OnboardingTour />
           </WalletProvider>

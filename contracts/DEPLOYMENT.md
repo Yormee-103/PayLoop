@@ -55,10 +55,28 @@ bash scripts/verify-wasm-hash.sh path/to/payloop_invoice.wasm path/to/deployment
 Rust's WASM code generation can change between compiler releases, so the former
 floating `stable` toolchain could not provide a durable byte-for-byte claim.
 The pinned Rust version, target, locked dependencies, and release profile now
-make the build inputs explicit across machines. The CI summary is the canonical
+make the build inputs explicit across machines. `contracts/Cargo.toml` sets `[profile.release]` to `opt-level = "z"`, `overflow-checks = true`, `debug = 0`, `strip = "symbols"`, `panic = "abort"`, `codegen-units = 1`, and `lto = true`. The CI summary is the canonical
 reference for each commit; contributors should run the command above and
 compare its SHA-256 before treating a local build as equivalent. A matching
 hash is the evidence that a particular machine produced the same artifact.
+
+### Published releases
+
+Pushing a `v*.*.*` tag runs `.github/workflows/release.yml`, which builds the
+wasm with the same pinned toolchain and `stellar contract build --locked`
+command as Contract CI, then publishes a GitHub Release carrying:
+
+- the built `payloop_invoice.wasm` as a release asset,
+- its SHA-256 in the release notes, and
+- whether that build matches the hash recorded in
+  `contracts/deployment.testnet.json` (via `scripts/verify-wasm-hash.sh`) —
+  a release is a point-in-time build, not necessarily what is live on
+  testnet, so this is reported rather than enforced.
+
+To verify a published release yourself, download the release's wasm (or
+rebuild from its source commit) and compare SHA-256 against the value in its
+release notes, or run `scripts/verify-wasm-hash.sh` against the currently
+deployed testnet contract.
 
 ## 2. Create a test USDC token (Stellar Asset Contract)
 

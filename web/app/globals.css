@@ -235,4 +235,29 @@ html.light .shadow-black\/20 {
   .invoice-print .bg-ink-900\/60 {
     background: #f8fafc !important;
   }
+
+  /* The pay page (/pay/[id]): nav, action buttons and the feedback
+     floating button are page chrome, not invoice content. The card and
+     its rows keep their dark-on-light text so the printout reads on paper. */
+  header,
+  .feedback-fab,
+  .pay-page button {
+    display: none !important;
+  }
+  .pay-page,
+  .pay-page .card,
+  .pay-page .card * {
+    background: #fff !important;
+    color: #0f172a !important;
+    border-color: #e2e8f0 !important;
+    box-shadow: none !important;
+  }
+  .pay-page .text-slate-400,
+  .pay-page .text-slate-500 {
+    color: #64748b !important;
+  }
+  .pay-page a {
+    color: #0f172a !important;
+    text-decoration: none !important;
+  }
 }

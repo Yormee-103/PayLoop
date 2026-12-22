@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { Modal } from "./Modal";
 
 // First-run guided tour + replayable walkthrough (navbar "?"). Opens
@@ -55,17 +56,23 @@ function t(key: string, vars?: Record<string, string | number>): string {
 }
 
 export function OnboardingTour() {
+  const pathname = usePathname();
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState(0);
+
+  // Clients opening a payment link should not get the freelancer walkthrough.
+  // They can still replay it manually from the navbar "?".
+  const isPaymentRoute =
+    pathname === "/pay" || Boolean(pathname?.startsWith("/pay/"));
 
   useEffect(() => {
     const firstVisit =
       typeof window === "undefined" || !localStorage.getItem(STORAGE_KEY);
-    if (firstVisit) setOpen(true);
+    if (firstVisit && !isPaymentRoute) setOpen(true);
     const onOpen = () => setOpen(true);
     window.addEventListener("payloop:open-tour", onOpen);
     return () => window.removeEventListener("payloop:open-tour", onOpen);
-  }, []);
+  }, [isPaymentRoute]);
 
   function close() {
     setOpen(false);
